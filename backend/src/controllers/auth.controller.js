@@ -1,10 +1,41 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const User = require("../models/User.model");
 const Client = require("../models/Client.model");
 const ServiceProvider = require("../models/ServiceProvider.model");
 const { sendOTPEmail } = require("../services/email.service");
+
+const fallbackUsers = [];
+
+const isDbConnected = () => mongoose.connection.readyState === 1;
+const normalizeEmail = (email) => email.toLowerCase();
+
+const findUserRecord = async (email) => {
+  if (isDbConnected()) {
+    return User.findOne({ email: normalizeEmail(email) });
+  }
+
+  return fallbackUsers.find((user) => user.email === normalizeEmail(email)) || null;
+};
+
+const createUserRecord = async (payload) => {
+  if (isDbConnected()) {
+    return User.create(payload);
+  }
+
+  const user = {
+    _id: `${Date.now()}-${fallbackUsers.length + 1}`,
+    ...payload,
+    resetOTP: undefined,
+    resetOTPExpires: undefined,
+    resetOTPVerified: false,
+  };
+
+  fallbackUsers.push(user);
+  return user;
+};
 
 // ── Register ────────────────────────────────────────────────────────
 exports.register = async (req, res) => {
@@ -40,7 +71,7 @@ exports.register = async (req, res) => {
     }
 
     // 2. Check duplicate email
-    const existing = await User.findOne({ email: email.toLowerCase() });
+    const existing = await findUserRecord(email);
     if (existing) {
       return res
         .status(409)
@@ -51,30 +82,32 @@ exports.register = async (req, res) => {
     const hashed = await bcrypt.hash(password, 12);
 
     // 4. Create User
-    const user = await User.create({
+    const user = await createUserRecord({
       name,
-      email: email.toLowerCase(),
+      email: normalizeEmail(email),
       password: hashed,
       phone,
       role,
     });
 
     // 5. Create role-specific profile
-    if (role === "client") {
-      await Client.create({
-        user: user._id,
-      });
-    }
+    if (isDbConnected()) {
+      if (role === "client") {
+        await Client.create({
+          user: user._id,
+        });
+      }
 
-    if (role === "provider") {
-      await ServiceProvider.create({
-        user: user._id,
-        businessName: businessName || name,
-        specialization,
-        address,
-        bio: bio || "",
-        contactEmail: email.toLowerCase(),
-      });
+      if (role === "provider") {
+        await ServiceProvider.create({
+          user: user._id,
+          businessName: businessName || name,
+          specialization,
+          address,
+          bio: bio || "",
+          contactEmail: normalizeEmail(email),
+        });
+      }
     }
 
     // 6. Sign JWT
@@ -113,9 +146,9 @@ exports.login = async (req, res) => {
       return res.status(400).json({ message: "Invalid role." });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() }).select(
-      "+password",
-    );
+    const user = isDbConnected()
+      ? await User.findOne({ email: normalizeEmail(email) }).select("+password")
+      : await findUserRecord(email);
     if (!user) {
       return res.status(401).json({ message: "Invalid email or password." });
     }
@@ -157,7 +190,7 @@ exports.sendOTP = async (req, res) => {
       return res.status(400).json({ message: "Email is required." });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() });
+    const user = await findUserRecord(email);
     // always return success to prevent user enumeration
     if (!user) {
       return res.status(404).json({
@@ -171,7 +204,9 @@ exports.sendOTP = async (req, res) => {
     user.resetOTP = otp;
     user.resetOTPExpires = expires;
     user.resetOTPVerified = false;
-    await user.save();
+    if (isDbConnected()) {
+      await user.save();
+    }
 
     await sendOTPEmail(user.email, otp);
 
@@ -190,9 +225,11 @@ exports.verifyOTP = async (req, res) => {
       return res.status(400).json({ message: "Email and OTP are required." });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() }).select(
-      "+resetOTP +resetOTPExpires +resetOTPVerified",
-    );
+    const user = isDbConnected()
+      ? await User.findOne({ email: normalizeEmail(email) }).select(
+          "+resetOTP +resetOTPExpires +resetOTPVerified",
+        )
+      : await findUserRecord(email);
 
     if (!user || !user.resetOTP) {
       return res.status(400).json({ message: "Invalid or expired OTP." });
@@ -210,7 +247,9 @@ exports.verifyOTP = async (req, res) => {
 
     // mark OTP as verified
     user.resetOTPVerified = true;
-    await user.save();
+    if (isDbConnected()) {
+      await user.save();
+    }
 
     res.json({ message: "OTP verified successfully." });
   } catch (err) {
@@ -232,9 +271,11 @@ exports.resetPassword = async (req, res) => {
         .json({ message: "Password must be at least 8 characters." });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() }).select(
-      "+password +resetOTP +resetOTPExpires +resetOTPVerified",
-    );
+    const user = isDbConnected()
+      ? await User.findOne({ email: normalizeEmail(email) }).select(
+          "+password +resetOTP +resetOTPExpires +resetOTPVerified",
+        )
+      : await findUserRecord(email);
 
     if (!user) {
       return res.status(400).json({ message: "User not found." });
@@ -255,7 +296,9 @@ exports.resetPassword = async (req, res) => {
     user.resetOTP = undefined;
     user.resetOTPExpires = undefined;
     user.resetOTPVerified = undefined;
-    await user.save();
+    if (isDbConnected()) {
+      await user.save();
+    }
 
     res.json({ message: "Password updated successfully. You can now log in." });
   } catch (err) {

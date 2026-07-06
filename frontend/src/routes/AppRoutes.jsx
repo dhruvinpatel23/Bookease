@@ -1,11 +1,12 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import LandingPage from "../pages/public/LandingPage";
 import PrivacyPage from "../pages/public/PrivacyPage";
-import TermsPage from "../pages/public/TermsPage";
-import SupportPage from "../pages/public/SupportPage";
+import TermsPage from "../pages/public/Termspage";
+import SupportPage from "../pages/public/Supportpage";
 import LoginPage from "../pages/public/LoginPage";
 import RegisterPage from "../pages/public/RegisterPage";
 import ForgotPasswordPage from "../pages/public/ForgotPasswordPage";
+import Dashboard from "../pages/public/Dashboard";
 
 export default function AppRoutes() {
   return (
@@ -18,6 +19,7 @@ export default function AppRoutes() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/client/dashboard" element={<Dashboard/>} />
         {/* more routes added as we build each page */}
       </Routes>
     </BrowserRouter>
